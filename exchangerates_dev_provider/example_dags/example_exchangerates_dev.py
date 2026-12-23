@@ -52,13 +52,13 @@ with DAG(
         date="{{ ds }}",
     )
 
-    # Succeeds once 1 USD buys more than 0.90 EUR; checks every 10 minutes for up to a day.
+    # Succeeds once 1 USD buys more than 0.90 EUR; checks once an hour for up to a day.
     wait = ExchangeratesDevRateSensor(
         task_id="wait_for_eur_above_0_90",
         base_currency="USD",
         quote_currency="EUR",
         above=0.90,
-        poke_interval=600,
+        poke_interval=3600,
         timeout=24 * 60 * 60,
         mode="reschedule",
     )

@@ -5,7 +5,9 @@ from __future__ import annotations
 import time
 from collections.abc import Iterable
 from datetime import date as date_type
+from datetime import datetime
 from typing import Any
+from urllib.parse import quote as url_quote
 
 import requests
 from airflow.exceptions import AirflowException
@@ -16,7 +18,8 @@ except ImportError:  # Airflow 2.10
     from airflow.hooks.base import BaseHook  # type: ignore[no-redef,attr-defined]
 
 DEFAULT_BASE_URL = "https://api.exchangerates.dev"
-_RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
+_MAX_429_RETRIES = 2
+_BURST_WAIT_SECONDS = 60.0
 _MAX_WAIT_SECONDS = 60.0
 
 
@@ -30,7 +33,14 @@ def normalise_symbols(symbols: str | Iterable[str] | None) -> str | None:
 
 
 def _iso(value: str | date_type) -> str:
+    if isinstance(value, datetime):
+        return value.date().isoformat()
     return value.isoformat() if isinstance(value, date_type) else str(value).strip()
+
+
+def _seg(value: object) -> str:
+    """One URL path segment: trimmed and percent-encoded, so a value cannot add path or query parts."""
+    return url_quote(str(value).strip(), safe="")
 
 
 class ExchangeratesDevHook(BaseHook):
@@ -41,8 +51,10 @@ class ExchangeratesDevHook(BaseHook):
 
     Every method returns the ``data`` object of the API reply. A failed call raises
     ``AirflowException`` with the API's error code and message. HTTP 429 and 5xx replies
-    and network errors are retried, waiting for ``Retry-After`` (at most 60 seconds) and
-    otherwise 1, 2, 4... seconds.
+    and network errors are retried. A 429 is retried at most twice, waiting for ``Retry-After`` if the
+    reply has one and otherwise 60 seconds (the burst limit is a one-minute window); a 429 that says the
+    daily quota is spent is not retried. Other retries wait 1, 2, 4... seconds. No wait is longer
+    than 60 seconds. Redirects are not followed.
 
     :param exchangerates_dev_conn_id: Airflow connection id (default ``exchangerates_dev_default``).
     :param timeout: Seconds to wait for each request.
@@ -84,38 +96,67 @@ class ExchangeratesDevHook(BaseHook):
                     "Put the key in the connection's password field."
                 )
             session = requests.Session()
-            session.headers["X-API-Key"] = conn.password
+            session.headers["X-API-Key"] = conn.password.strip()
             session.headers["Accept"] = "application/json"
             self._session = session
         return self._session
 
-    def _get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    def _get(
+        self, path: str, params: dict[str, Any] | None = None, max_retries: int | None = None
+    ) -> dict[str, Any]:
         session = self.get_conn()
         url = f"{DEFAULT_BASE_URL}{path}"
         clean = {k: v for k, v in (params or {}).items() if v is not None}
-        for attempt in range(self.max_retries + 1):
-            last = attempt == self.max_retries
+        retries = self.max_retries if max_retries is None else max_retries
+        burst_retries = min(retries, _MAX_429_RETRIES)
+        failures = 0
+        rate_limited = 0
+        while True:
             try:
-                response = session.get(url, params=clean, timeout=self.timeout)
+                # Never follow a redirect: it would send the API key to another host.
+                response = session.get(url, params=clean, timeout=self.timeout, allow_redirects=False)
+            except (requests.exceptions.InvalidHeader, requests.exceptions.InvalidURL, UnicodeError):
+                raise AirflowException(
+                    "exchangerates.dev request not sent: the API key or a request value has characters "
+                    "that cannot be sent. Check the connection's API key for spaces or stray characters."
+                ) from None
             except requests.RequestException as exc:
-                if last:
+                if failures >= retries:
                     raise AirflowException(
                         f"exchangerates.dev request failed: {type(exc).__name__}"
                     ) from None
-                self._wait(attempt, None)
+                self._wait(failures, None)
+                failures += 1
                 continue
-            if response.status_code in _RETRY_STATUSES and not last:
-                self._wait(attempt, response.headers.get("Retry-After"))
+            status = response.status_code
+            if status == 429 and rate_limited < burst_retries and not self._daily_quota_spent(response):
+                # The API sends no Retry-After for its burst limit, which is a one-minute window.
+                self._wait(None, response.headers.get("Retry-After"))
+                rate_limited += 1
+                continue
+            if status >= 500 and failures < retries:
+                self._wait(failures, response.headers.get("Retry-After"))
+                failures += 1
                 continue
             return self._unwrap(response)
-        raise AirflowException("exchangerates.dev request failed")  # pragma: no cover
 
     @staticmethod
-    def _wait(attempt: int, retry_after: str | None) -> None:
+    def _daily_quota_spent(response: requests.Response) -> bool:
+        """A spent daily quota also returns 429, but waiting a minute will not help."""
         try:
-            seconds = float(retry_after) if retry_after is not None else 2.0**attempt
+            message = response.json()["error"]["message"]
+        except (ValueError, KeyError, TypeError):
+            return False
+        return isinstance(message, str) and "daily" in message.lower()
+
+    @staticmethod
+    def _wait(attempt: int | None, retry_after: str | None) -> None:
+        """Sleep ``Retry-After`` seconds if given, else 60 s (attempt None) or 1, 2, 4... s."""
+        default = _BURST_WAIT_SECONDS if attempt is None else 2.0**attempt
+        try:
+            seconds = float(retry_after) if retry_after is not None else default
         except ValueError:
-            seconds = 2.0**attempt
+            seconds = default
         time.sleep(max(0.0, min(seconds, _MAX_WAIT_SECONDS)))
 
     @staticmethod
@@ -145,14 +186,14 @@ class ExchangeratesDevHook(BaseHook):
     ) -> dict[str, Any]:
         """Latest rates of ``base``: ``{"base", "as_of", "rates"}``. No symbols: every active currency."""
         return self._get(
-            f"/v1/rates/latest/{base.strip().upper()}",
+            f"/v1/rates/latest/{_seg(base.upper())}",
             {"symbols": normalise_symbols(symbols), "decimal_places": decimal_places},
         )
 
     def get_rate(self, base: str, quote: str, decimal_places: int | None = None) -> dict[str, Any]:
         """The latest rate for one pair (``{"base", "quote", "rate", "as_of"}``)."""
         return self._get(
-            f"/v1/rates/{base.strip().upper()}/{quote.strip().upper()}",
+            f"/v1/rates/{_seg(base.upper())}/{_seg(quote.upper())}",
             {"decimal_places": decimal_places},
         )
 
@@ -165,7 +206,7 @@ class ExchangeratesDevHook(BaseHook):
     ) -> dict[str, Any]:
         """Rates of ``base`` on one day (``YYYY-MM-DD`` or a ``date``)."""
         return self._get(
-            f"/v1/rates/historical/{base.strip().upper()}/{_iso(on)}",
+            f"/v1/rates/historical/{_seg(base.upper())}/{_seg(_iso(on))}",
             {"symbols": normalise_symbols(symbols), "decimal_places": decimal_places},
         )
 
@@ -179,7 +220,7 @@ class ExchangeratesDevHook(BaseHook):
     ) -> dict[str, Any]:
         """Daily rates from ``start_date`` to ``end_date`` (at most 366 days, 1 to 10 symbols)."""
         return self._get(
-            f"/v1/rates/timeseries/{base.strip().upper()}",
+            f"/v1/rates/timeseries/{_seg(base.upper())}",
             {
                 "start_date": _iso(start_date),
                 "end_date": _iso(end_date),
@@ -198,7 +239,7 @@ class ExchangeratesDevHook(BaseHook):
     ) -> dict[str, Any]:
         """Convert ``amount`` at the latest rate, or at the rate of day ``on``."""
         return self._get(
-            f"/v1/convert/{from_currency.strip().upper()}/{to_currency.strip().upper()}/{str(amount).strip()}",
+            f"/v1/convert/{_seg(from_currency.upper())}/{_seg(to_currency.upper())}/{_seg(amount)}",
             {"date": _iso(on) if on is not None else None, "decimal_places": decimal_places},
         )
 
@@ -207,9 +248,9 @@ class ExchangeratesDevHook(BaseHook):
         return self._get("/v1/rates/assets", {"status": status})
 
     def test_connection(self) -> tuple[bool, str]:
-        """Used by the Airflow UI's Test button: one latest-rate call."""
+        """Used by the Airflow UI's Test button: one call, no retries, so the button answers fast."""
         try:
-            self.get_rate("USD", "EUR")
+            self._get("/v1/rates/USD/EUR", max_retries=0)
         except AirflowException as exc:
             return False, str(exc)
         return True, "Connection successfully tested"

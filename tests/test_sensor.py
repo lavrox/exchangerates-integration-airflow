@@ -48,3 +48,20 @@ def test_api_error_fails_the_poke(requests_mock):
     )
     with pytest.raises(AirflowException, match="invalid_api_key"):
         ExchangeratesDevRateSensor(task_id="s", base_currency="USD", quote_currency="EUR", above=1).poke({})
+
+
+def test_impossible_range_is_rejected(requests_mock):
+    rate(requests_mock, 0.93)
+    with pytest.raises(AirflowException, match="must be lower than"):
+        ExchangeratesDevRateSensor(
+            task_id="s", base_currency="USD", quote_currency="EUR", above=0.95, below=0.90
+        ).poke({})
+
+
+def test_sensor_hook_retries_little(requests_mock, monkeypatch):
+    waits = []
+    monkeypatch.setattr("time.sleep", waits.append)
+    requests_mock.get(f"{API}/v1/rates/USD/EUR", status_code=503, text="x")
+    with pytest.raises(AirflowException):
+        ExchangeratesDevRateSensor(task_id="s", base_currency="USD", quote_currency="EUR", above=1).poke({})
+    assert requests_mock.call_count == 2 and waits == [1.0]

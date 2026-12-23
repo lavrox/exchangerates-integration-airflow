@@ -19,7 +19,10 @@ from exchangerates_dev_provider.hooks.exchangerates_dev import ExchangeratesDevH
 class ExchangeratesDevRateSensor(BaseSensorOperator):
     """Wait until the latest rate of a currency pair is above and/or below a level.
 
-    Each poke makes one request. The rate is pushed to XCom when the condition is met.
+    The latest rate is a daily reference value that the API can revise through the day, so
+    poking about once an hour is enough. Each poke makes one request and counts as one request
+    against your plan. A temporary API error (429, 5xx, network) fails that poke after one retry;
+    set ``retries=`` on the task to try again later. The rate is pushed to XCom when the condition is met.
     Set ``above``, ``below`` or both; with both, the rate must be inside the range:
     ``above < rate < below``.
 
@@ -52,11 +55,16 @@ class ExchangeratesDevRateSensor(BaseSensorOperator):
         self.exchangerates_dev_conn_id = exchangerates_dev_conn_id
 
     def poke(self, context: Any) -> PokeReturnValue:
-        hook = ExchangeratesDevHook(exchangerates_dev_conn_id=self.exchangerates_dev_conn_id)
+        # Few in-poke retries: a reschedule sensor must not hold its worker slot while waiting.
+        hook = ExchangeratesDevHook(exchangerates_dev_conn_id=self.exchangerates_dev_conn_id, max_retries=1)
         data = hook.get_rate(self.base_currency, self.quote_currency)
         rate = float(data["rate"])
         above = float(self.above) if self.above is not None else None
         below = float(self.below) if self.below is not None else None
+        if above is not None and below is not None and above >= below:
+            raise AirflowException(
+                f"above ({above}) must be lower than below ({below}), or the sensor never succeeds."
+            )
         done = (above is None or rate > above) and (below is None or rate < below)
         self.log.info(
             "%s/%s is %s (above=%s, below=%s): %s",

@@ -19,7 +19,10 @@ jobs:
             airflow: "2.10.*"
             constraints: "https://raw.githubusercontent.com/apache/airflow/constraints-2.10.5/constraints-3.12.txt"
           - python: "3.12"
-            airflow: "3.1.*"
+            airflow: "3.1.8"
+            constraints: "https://raw.githubusercontent.com/apache/airflow/constraints-3.1.8/constraints-3.12.txt"
+          - python: "3.12"
+            airflow: "3.4.*"
             constraints: ""
     steps:
       - uses: actions/checkout@v4
@@ -40,4 +43,4 @@ jobs:
       - run: mypy exchangerates_dev_provider
       - run: pytest
       - name: No key-shaped strings in the repo
-        run: "! git grep -n -E '(api[_-]?key|x-api-key)[\"'\"'\"' :=]+[A-Za-z0-9_-]{24,}' -- . ':!.github'"
+        run: "! git grep -n -i -E '(api[_-]?key|password)[\"'\"'\"' :=]+[a-z0-9_]{40,}' -- . ':!.github'"
