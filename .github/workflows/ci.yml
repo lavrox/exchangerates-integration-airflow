@@ -1,0 +1,43 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python: "3.10"
+            airflow: "2.10.*"
+            constraints: "https://raw.githubusercontent.com/apache/airflow/constraints-2.10.5/constraints-3.10.txt"
+          - python: "3.12"
+            airflow: "2.10.*"
+            constraints: "https://raw.githubusercontent.com/apache/airflow/constraints-2.10.5/constraints-3.12.txt"
+          - python: "3.12"
+            airflow: "3.1.*"
+            constraints: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          if [ -n "${{ matrix.constraints }}" ]; then
+            pip install "apache-airflow==${{ matrix.airflow }}" --constraint "${{ matrix.constraints }}"
+          else
+            pip install "apache-airflow==${{ matrix.airflow }}"
+          fi
+          pip install -e ".[test,dev]"
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: mypy exchangerates_dev_provider
+      - run: pytest
+      - name: No key-shaped strings in the repo
+        run: "! git grep -n -E '(api[_-]?key|x-api-key)[\"'\"'\"' :=]+[A-Za-z0-9_-]{24,}' -- . ':!.github'"

@@ -1,0 +1,68 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "airflow-provider-exchangerates-dev"
+dynamic = ["version"]
+description = "Apache Airflow provider for the exchangerates.dev currency rates API: a hook, operators and a sensor."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [{ name = "Lavrox" }]
+keywords = ["airflow", "apache-airflow", "provider", "currency", "exchange-rates", "fx", "exchangerates.dev"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Plugins",
+    "Framework :: Apache Airflow",
+    "Framework :: Apache Airflow :: Provider",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Office/Business :: Financial",
+]
+dependencies = [
+    "apache-airflow>=2.10",
+    "requests>=2.31",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7", "requests-mock>=1.11"]
+dev = ["ruff", "mypy", "types-requests"]
+
+[project.urls]
+Homepage = "https://exchangerates.dev"
+Documentation = "https://exchangerates.dev/docs/"
+Source = "https://github.com/lavrox/exchangerates-integration-airflow"
+Issues = "https://github.com/lavrox/exchangerates-integration-airflow/issues"
+
+[project.entry-points.apache_airflow_provider]
+provider_info = "exchangerates_dev_provider:get_provider_info"
+
+[tool.hatch.version]
+path = "exchangerates_dev_provider/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["exchangerates_dev_provider"]
+
+[tool.hatch.build.targets.sdist]
+include = ["exchangerates_dev_provider", "tests", "README.md", "LICENSE", "CHANGELOG.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra -q"
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.mypy]
+python_version = "3.10"
+ignore_missing_imports = true
