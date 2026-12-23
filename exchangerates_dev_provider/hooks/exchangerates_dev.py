@@ -28,7 +28,7 @@ def normalise_symbols(symbols: str | Iterable[str] | None) -> str | None:
     if symbols is None:
         return None
     items = symbols.split(",") if isinstance(symbols, str) else list(symbols)
-    codes = [str(s).strip().upper() for s in items if str(s).strip()]
+    codes = [str(s).strip().upper() for s in items if s is not None and str(s).strip()]
     return ",".join(codes) or None
 
 
@@ -40,7 +40,10 @@ def _iso(value: str | date_type) -> str:
 
 def _seg(value: object) -> str:
     """One URL path segment: trimmed and percent-encoded, so a value cannot add path or query parts."""
-    return url_quote(str(value).strip(), safe="")
+    text = str(value).strip()
+    if text in ("", ".", ".."):
+        raise AirflowException(f"{text!r} is not a valid currency code, date or amount.")
+    return url_quote(text, safe="")
 
 
 class ExchangeratesDevHook(BaseHook):
@@ -95,8 +98,14 @@ class ExchangeratesDevHook(BaseHook):
                     f"exchangerates.dev connection '{self.exchangerates_dev_conn_id}' has no API key. "
                     "Put the key in the connection's password field."
                 )
+            key = conn.password.strip()
+            if not key.isascii() or not key.isprintable() or " " in key:
+                raise AirflowException(
+                    f"The API key in connection '{self.exchangerates_dev_conn_id}' has spaces, line breaks "
+                    "or stray characters. Paste it again from your account."
+                )
             session = requests.Session()
-            session.headers["X-API-Key"] = conn.password.strip()
+            session.headers["X-API-Key"] = key
             session.headers["Accept"] = "application/json"
             self._session = session
         return self._session
@@ -156,6 +165,8 @@ class ExchangeratesDevHook(BaseHook):
         try:
             seconds = float(retry_after) if retry_after is not None else default
         except ValueError:
+            seconds = default
+        if seconds != seconds:  # "nan"
             seconds = default
         time.sleep(max(0.0, min(seconds, _MAX_WAIT_SECONDS)))
 

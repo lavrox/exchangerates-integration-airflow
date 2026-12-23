@@ -272,8 +272,45 @@ def test_unsendable_key_fails_at_once_without_leaking_it(monkeypatch):
         "AIRFLOW_CONN_CURLY",
         json.dumps({"conn_type": "exchangerates_dev", "password": "key\u201cwith-curly-quote"}),
     )
-    with pytest.raises(AirflowException, match="cannot be sent") as e:
+    with pytest.raises(AirflowException, match="stray characters") as e:
         ExchangeratesDevHook("curly").get_latest("USD")
     assert "with-curly" not in str(e.value)
     ok_, msg = ExchangeratesDevHook("curly").test_connection()
     assert ok_ is False and "with-curly" not in msg
+
+
+def test_none_in_symbols_is_skipped():
+    assert normalise_symbols(["EUR", None, " gbp "]) == "EUR,GBP"
+
+
+@pytest.mark.parametrize("value", ["", " ", ".", ".."])
+def test_empty_and_dot_segments_are_refused(requests_mock, value):
+    with pytest.raises(AirflowException, match="not a valid"):
+        ExchangeratesDevHook().get_rate(value, "EUR")
+    assert requests_mock.call_count == 0
+
+
+def test_retry_after_nan_falls_back_to_the_default_wait(requests_mock, monkeypatch):
+    waits = []
+    monkeypatch.setattr("time.sleep", waits.append)
+    requests_mock.get(
+        f"{API}/v1/rates/latest/USD",
+        [
+            {"status_code": 429, "headers": {"Retry-After": "nan"}, "json": {}},
+            {"status_code": 200, "json": {"success": True, "data": {"rates": {}}}},
+        ],
+    )
+    ExchangeratesDevHook().get_latest("USD")
+    assert waits == [60.0]
+
+
+def test_key_with_a_line_break_inside_is_refused_and_not_chained(monkeypatch):
+    import json
+
+    monkeypatch.setenv(
+        "AIRFLOW_CONN_NEWLINE",
+        json.dumps({"conn_type": "exchangerates_dev", "password": "abc\ndef-secret-part"}),
+    )
+    with pytest.raises(AirflowException) as e:
+        ExchangeratesDevHook("newline").get_latest("USD")
+    assert "secret-part" not in repr(e.value) + repr(e.value.__context__) + repr(e.value.__cause__)
