@@ -18,6 +18,9 @@ except ImportError:  # Airflow 2.10
     from airflow.hooks.base import BaseHook  # type: ignore[no-redef,attr-defined]
 
 DEFAULT_BASE_URL = "https://api.exchangerates.dev"
+# The API rounds to 6 places unless asked for more, which leaves the rate of a low-value base currency
+# (0.000035 for VND to EUR) with one or two significant digits.
+DEFAULT_DECIMAL_PLACES = 12
 _MAX_429_RETRIES = 2
 _BURST_WAIT_SECONDS = 60.0
 _MAX_WAIT_SECONDS = 60.0
@@ -193,7 +196,7 @@ class ExchangeratesDevHook(BaseHook):
         self,
         base: str,
         symbols: str | Iterable[str] | None = None,
-        decimal_places: int | None = None,
+        decimal_places: int | None = DEFAULT_DECIMAL_PLACES,
     ) -> dict[str, Any]:
         """Latest rates of ``base``: ``{"base", "as_of", "rates"}``. No symbols: every active currency."""
         return self._get(
@@ -201,7 +204,9 @@ class ExchangeratesDevHook(BaseHook):
             {"symbols": normalise_symbols(symbols), "decimal_places": decimal_places},
         )
 
-    def get_rate(self, base: str, quote: str, decimal_places: int | None = None) -> dict[str, Any]:
+    def get_rate(
+        self, base: str, quote: str, decimal_places: int | None = DEFAULT_DECIMAL_PLACES
+    ) -> dict[str, Any]:
         """The latest rate for one pair (``{"base", "quote", "rate", "as_of"}``)."""
         return self._get(
             f"/v1/rates/{_seg(base.upper())}/{_seg(quote.upper())}",
@@ -213,7 +218,7 @@ class ExchangeratesDevHook(BaseHook):
         base: str,
         on: str | date_type,
         symbols: str | Iterable[str] | None = None,
-        decimal_places: int | None = None,
+        decimal_places: int | None = DEFAULT_DECIMAL_PLACES,
     ) -> dict[str, Any]:
         """Rates of ``base`` on one day (``YYYY-MM-DD`` or a ``date``)."""
         return self._get(
@@ -227,7 +232,7 @@ class ExchangeratesDevHook(BaseHook):
         start_date: str | date_type,
         end_date: str | date_type,
         symbols: str | Iterable[str],
-        decimal_places: int | None = None,
+        decimal_places: int | None = DEFAULT_DECIMAL_PLACES,
     ) -> dict[str, Any]:
         """Daily rates from ``start_date`` to ``end_date`` (at most 366 days, 1 to 10 symbols)."""
         return self._get(
@@ -246,7 +251,7 @@ class ExchangeratesDevHook(BaseHook):
         from_currency: str,
         to_currency: str,
         on: str | date_type | None = None,
-        decimal_places: int | None = None,
+        decimal_places: int | None = DEFAULT_DECIMAL_PLACES,
     ) -> dict[str, Any]:
         """Convert ``amount`` at the latest rate, or at the rate of day ``on``."""
         return self._get(
