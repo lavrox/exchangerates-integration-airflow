@@ -36,8 +36,17 @@ def test_get_latest_sends_key_in_header_not_url(requests_mock):
 
 def test_none_params_are_not_sent(requests_mock):
     m = requests_mock.get(f"{API}/v1/rates/latest/USD", **ok({"rates": {}}))
-    ExchangeratesDevHook().get_latest("USD")
+    ExchangeratesDevHook().get_latest("USD", decimal_places=None)
     assert m.last_request.qs == {}
+
+
+def test_low_value_base_keeps_its_digits(requests_mock):
+    # Without decimal_places the API rounds this rate to 0.000001, almost double the real one.
+    requests_mock.get(f"{API}/v1/rates/latest/IRR", **ok({"rates": {"USD": 0.000001}}))
+    requests_mock.get(
+        f"{API}/v1/rates/latest/IRR?decimal_places=12", **ok({"rates": {"USD": 0.000000512292}})
+    )
+    assert ExchangeratesDevHook().get_latest("IRR", "USD")["rates"] == {"USD": 0.000000512292}
 
 
 def test_get_rate_historical_timeseries_convert_currencies(requests_mock):
@@ -54,9 +63,10 @@ def test_get_rate_historical_timeseries_convert_currencies(requests_mock):
         "start_date": ["2026-12-01"],
         "end_date": ["2026-12-07"],
         "symbols": ["eur"],
+        "decimal_places": ["12"],
     }
     h.convert(100, "usd", "eur", on="2026-12-18")
-    assert requests_mock.last_request.qs == {"date": ["2026-12-18"]}
+    assert requests_mock.last_request.qs == {"date": ["2026-12-18"], "decimal_places": ["12"]}
     h.get_currencies("retired")
     assert requests_mock.last_request.qs == {"status": ["retired"]}
 
@@ -241,7 +251,7 @@ def test_datetime_is_sent_as_a_plain_date(requests_mock):
     assert m.called
     m2 = requests_mock.get(f"{API}/v1/convert/USD/EUR/5", **ok({"result": 1}))
     ExchangeratesDevHook().convert(5, "USD", "EUR", on=datetime.datetime(2026, 12, 18, 3, 0))
-    assert m2.last_request.qs == {"date": ["2026-12-18"]}
+    assert m2.last_request.qs == {"date": ["2026-12-18"], "decimal_places": ["12"]}
 
 
 def test_path_values_are_encoded(requests_mock):
@@ -251,7 +261,7 @@ def test_path_values_are_encoded(requests_mock):
     )
     ExchangeratesDevHook().convert("1,000/7?x=1", "USD", "EUR")
     assert m.last_request.path.startswith("/v1/convert/usd/eur/1%2c000%2f7%3fx%3d1")
-    assert m.last_request.qs == {}
+    assert m.last_request.qs == {"decimal_places": ["12"]}
 
 
 def test_key_whitespace_is_trimmed(monkeypatch, requests_mock):

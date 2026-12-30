@@ -20,7 +20,7 @@ def test_rates_operator_latest(requests_mock):
     )
     out = ExchangeratesDevRatesOperator(task_id="t", base_currency="USD", symbols=["EUR", "GBP"]).execute({})
     assert out["rates"] == {"EUR": 0.9, "GBP": 0.8}
-    assert requests_mock.last_request.qs == {"symbols": ["eur,gbp"]}
+    assert requests_mock.last_request.qs == {"symbols": ["eur,gbp"], "decimal_places": ["12"]}
 
 
 def test_rates_operator_historical_when_date_is_set(requests_mock):
@@ -69,7 +69,7 @@ def test_convert_operator(requests_mock):
         task_id="t", amount=100, from_currency="usd", to_currency="eur"
     ).execute({})
     assert out["result"] == 93.55
-    assert requests_mock.last_request.qs == {}
+    assert requests_mock.last_request.qs == {"decimal_places": ["12"]}
 
 
 def test_convert_operator_with_date(requests_mock):
@@ -79,7 +79,7 @@ def test_convert_operator_with_date(requests_mock):
     ExchangeratesDevConvertOperator(
         task_id="t", amount="12.5", from_currency="USD", to_currency="EUR", date="2026-12-18"
     ).execute({})
-    assert requests_mock.last_request.qs == {"date": ["2026-12-18"]}
+    assert requests_mock.last_request.qs == {"date": ["2026-12-18"], "decimal_places": ["12"]}
 
 
 def test_template_fields_render():

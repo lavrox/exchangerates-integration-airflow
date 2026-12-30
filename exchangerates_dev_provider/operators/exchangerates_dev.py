@@ -12,7 +12,11 @@ try:  # Airflow 3
 except ImportError:  # Airflow 2.10
     from airflow.models import BaseOperator  # type: ignore[no-redef]
 
-from exchangerates_dev_provider.hooks.exchangerates_dev import ExchangeratesDevHook, normalise_symbols
+from exchangerates_dev_provider.hooks.exchangerates_dev import (
+    DEFAULT_DECIMAL_PLACES,
+    ExchangeratesDevHook,
+    normalise_symbols,
+)
 
 
 class _ExchangeratesDevOperator(BaseOperator):
@@ -22,7 +26,7 @@ class _ExchangeratesDevOperator(BaseOperator):
         self,
         *,
         exchangerates_dev_conn_id: str = ExchangeratesDevHook.default_conn_name,
-        decimal_places: int | None = None,
+        decimal_places: int | None = DEFAULT_DECIMAL_PLACES,
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
