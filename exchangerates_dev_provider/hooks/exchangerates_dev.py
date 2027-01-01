@@ -18,8 +18,8 @@ except ImportError:  # Airflow 2.10
     from airflow.hooks.base import BaseHook  # type: ignore[no-redef,attr-defined]
 
 DEFAULT_BASE_URL = "https://api.exchangerates.dev"
-# The API rounds to 6 places unless asked for more, which leaves the rate of a low-value base currency
-# (0.000035 for VND to EUR) with one or two significant digits.
+# The API's default is 6 places, or 6 significant digits for a rate below 0.001. 12 places keeps more of a
+# small rate, such as JPY to KWD (0.001920 by default, 0.001919679856 with 12).
 DEFAULT_DECIMAL_PLACES = 12
 _MAX_429_RETRIES = 2
 _BURST_WAIT_SECONDS = 60.0
